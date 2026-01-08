@@ -1,0 +1,264 @@
+{
+  "name": "High-Value Escalation Workflow",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "high-value-escalation",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "webhook-trigger",
+      "name": "Webhook Trigger",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [250, 300],
+      "webhookId": "high-value-webhook"
+    },
+    {
+      "parameters": {
+        "values": {
+          "string": [
+            {
+              "name": "orderId",
+              "value": "={{ $json.body.orderId }}"
+            },
+            {
+              "name": "totalPrice",
+              "value": "={{ $json.body.orderData.pricing.totalPrice }}"
+            }
+          ],
+          "number": [
+            {
+              "name": "priceThreshold",
+              "value": 5000
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "set-variables",
+      "name": "Set Variables",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 1,
+      "position": [450, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "number": [
+            {
+              "value1": "={{ $json.totalPrice }}",
+              "operation": "larger",
+              "value2": "={{ $json.priceThreshold }}"
+            }
+          ]
+        }
+      },
+      "id": "check-price-threshold",
+      "name": "Check Price Threshold",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [650, 300]
+    },
+    {
+      "parameters": {
+        "fromEmail": "email.verify.921@gmail.com",
+        "subject": "High-Value Order Requires Approval - {{ $json.body.orderId }}",
+        "message": "A high-value order requires manager approval:\n\nOrder ID: {{ $json.body.orderId }}\nTotal Price: ${{ $json.body.orderData.pricing.totalPrice }}\nCustomer: {{ $json.body.orderData.customerName }}\nEmail: {{ $json.body.orderData.customerEmail }}\n\nPlease review and approve in the system.",
+        "toEmail": "manager@printcompany.com",
+        "options": {}
+      },
+      "id": "escalate-to-manager",
+      "name": "Escalate to Manager",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 1,
+      "position": [850, 200]
+    },
+      {
+        "parameters": {
+          "resume": "webhook",
+          "webhookMethod": "POST"
+        },
+        "id": "wait-for-manager-approval",
+        "name": "Wait for Manager Approval",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1,
+      "position": [1050, 200],
+      "webhookId": "manager-approval"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $json.managerAction }}",
+              "operation": "equals",
+              "value2": "approved"
+            }
+          ]
+        }
+      },
+      "id": "check-manager-decision",
+      "name": "Check Manager Decision",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [1250, 200]
+    },
+    {
+      "parameters": {
+        "url": "http://backend:3000/api/v1/orders/{{ $json.orderId }}/approve",
+        "method": "POST",
+        "jsonParameters": true,
+        "options": {},
+        "bodyParametersJson": "={{ JSON.stringify({ approver: 'manager', notes: $json.managerNotes }) }}"
+      },
+      "id": "approve-high-value-order",
+      "name": "Approve High-Value Order",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 1,
+      "position": [1450, 150]
+    },
+    {
+      "parameters": {
+        "url": "http://backend:3000/api/v1/orders/{{ $json.orderId }}/reject",
+        "method": "POST",
+        "jsonParameters": true,
+        "options": {},
+        "bodyParametersJson": "={{ JSON.stringify({ reason: $json.managerNotes, rejectedBy: 'manager' }) }}"
+      },
+      "id": "reject-high-value-order",
+      "name": "Reject High-Value Order",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 1,
+      "position": [1450, 250]
+    },
+    {
+      "parameters": {
+        "url": "http://n8n:5678/webhook/auto-approve",
+        "method": "POST",
+        "jsonParameters": true,
+        "options": {},
+        "bodyParametersJson": "={{ JSON.stringify($json) }}"
+      },
+      "id": "continue-normal-flow",
+      "name": "Continue Normal Flow",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 1,
+      "position": [850, 400]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ success: true, message: 'High-value workflow started', resumeUrl: $execution.resumeUrl, orderId: $json.body.orderId }) }}"
+      },
+      "id": "webhook-response",
+      "name": "Webhook Response",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [450, 500]
+    }
+  ],
+  "connections": {
+    "Webhook Trigger": {
+      "main": [
+        [
+          {
+            "node": "Set Variables",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Set Variables": {
+      "main": [
+        [
+          {
+            "node": "Webhook Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook Response": {
+      "main": [
+        [
+          {
+            "node": "Check Price Threshold",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Price Threshold": {
+      "main": [
+        [
+          {
+            "node": "Escalate to Manager",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Continue Normal Flow",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Escalate to Manager": {
+      "main": [
+        [
+          {
+            "node": "Wait for Manager Approval",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait for Manager Approval": {
+      "main": [
+        [
+          {
+            "node": "Check Manager Decision",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Manager Decision": {
+      "main": [
+        [
+          {
+            "node": "Approve High-Value Order",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reject High-Value Order",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {},
+  "versionId": "1",
+  "id": "4",
+  "meta": {
+    "instanceId": "n8n-print-estimator"
+  },
+  "tags": []
+}
+

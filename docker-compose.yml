@@ -1,0 +1,103 @@
+version: '3.8'
+
+services:
+  # PostgreSQL Database
+  postgres:
+    image: postgres:16-alpine
+    container_name: print-estimator-db
+    environment:
+      POSTGRES_DB: ${DB_NAME:-print_estimator}
+      POSTGRES_USER: ${DB_USER:-print_user}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-print_password}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./database/init.sql:/docker-entrypoint-initdb.d/init.sql:ro  # Auto-run on first startup
+    ports:
+      - "5432:5432"
+    networks:
+      - print-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-print_user}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Backend API
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: print-estimator-backend
+    environment:
+      DATABASE_URL: postgresql://${DB_USER:-print_user}:${DB_PASSWORD:-print_password}@postgres:5432/${DB_NAME:-print_estimator}
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_USER: ${DB_USER:-print_user}
+      DB_PASSWORD: ${DB_PASSWORD:-print_password}
+      DB_NAME: ${DB_NAME:-print_estimator}
+      OPENAI_API_KEY: ${OPENAI_API_KEY}
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
+      N8N_WEBHOOK_URL: http://host.docker.internal:5678
+      NODE_ENV: production
+      API_PORT: 3000
+      LOG_LEVEL: info
+      TZ: Asia/Calcutta
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "3000:3000"
+    networks:
+      - print-network
+    volumes:
+      - ./backend/uploads:/app/uploads
+      - ./backend/logs:/app/logs
+    restart: unless-stopped
+
+  # Frontend UI
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: print-estimator-frontend
+    environment:
+      VITE_API_URL: http://localhost:3000
+    ports:
+      - "5173:80"
+    networks:
+      - print-network
+    depends_on:
+      - backend
+    restart: unless-stopped
+
+  # n8n Workflow Orchestration
+  n8n:
+    image: n8nio/n8n:latest
+    container_name: print-estimator-n8n
+    environment:
+      N8N_BASIC_AUTH_ACTIVE: ${N8N_BASIC_AUTH_ACTIVE:-false}
+      WEBHOOK_URL: http://localhost:5678
+      N8N_HOST: 0.0.0.0
+      N8N_PORT: 5678
+      N8N_PROTOCOL: http
+      NODE_ENV: production
+      # Gmail OAuth will be configured in n8n UI after first login
+    volumes:
+      - n8n_data:/home/node/.n8n
+      - ./n8n-workflows:/workflows
+    ports:
+      - "5678:5678"
+    networks:
+      - print-network
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+    driver: local
+  n8n_data:
+    driver: local
+
+networks:
+  print-network:
+    driver: bridge
+
